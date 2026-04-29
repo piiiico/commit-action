@@ -1,0 +1,53 @@
+name: 'Commit Dependency Trust'
+description: 'Scan npm/PyPI dependencies for supply chain risk — solo maintainer flags, download anomalies, attack history'
+author: 'Commit (getcommit.dev)'
+
+branding:
+  icon: 'shield'
+  color: 'purple'
+
+inputs:
+  packages:
+    description: 'Comma-separated package names (auto-detected from package.json if omitted)'
+    required: false
+    default: ''
+  ecosystem:
+    description: 'npm, pypi, or auto'
+    required: false
+    default: 'auto'
+  fail-on-critical:
+    description: 'Fail the workflow if CRITICAL packages are found'
+    required: false
+    default: 'true'
+  max-packages:
+    description: 'Max packages to audit when auto-detecting'
+    required: false
+    default: '20'
+  include-dev-dependencies:
+    description: 'Include devDependencies from package.json'
+    required: false
+    default: 'false'
+  comment-on-pr:
+    description: 'Post audit results as a PR comment'
+    required: false
+    default: 'true'
+  github-token:
+    description: 'GitHub token for posting PR comments'
+    required: false
+    default: ${{ github.token }}
+  api-url:
+    description: 'Commit API base URL'
+    required: false
+    default: 'https://poc-backend.amdal-dev.workers.dev'
+
+outputs:
+  has-critical:
+    description: 'true if any CRITICAL packages were found'
+  critical-count:
+    description: 'Number of CRITICAL packages found'
+  audit-summary:
+    description: 'Audit results as a markdown table'
+
+runs:
+  using: 'node20'
+  main: 'dist/index.js'

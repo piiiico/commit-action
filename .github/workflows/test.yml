@@ -1,0 +1,23 @@
+name: Test Action
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Smoke test
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Audit known packages (chalk, axios, zod)
+        uses: ./
+        with:
+          packages: 'chalk,axios,zod'
+          fail-on-critical: false   # known CRITICAL — don't fail test
+          comment-on-pr: ${{ github.event_name == 'pull_request' }}
