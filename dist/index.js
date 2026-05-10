@@ -23883,30 +23883,153 @@ var github = __toESM(require_github());
 var import_fs = require("fs");
 var import_path = require("path");
 var COMMIT_MARKER = "<!-- commit-dependency-trust -->";
+function parseCargoToml(content) {
+  const deps = [];
+  let inDeps = false;
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.match(/^\[(.*dependencies.*)\]$/)) {
+      inDeps = true;
+      continue;
+    }
+    if (trimmed.startsWith("[") && !trimmed.includes("dependencies")) {
+      inDeps = false;
+      continue;
+    }
+    if (inDeps) {
+      const match = trimmed.match(/^([a-zA-Z0-9_-]+)\s*=/);
+      if (match) deps.push(match[1]);
+    }
+  }
+  return deps;
+}
+function parseCargoLock(content) {
+  const deps = [];
+  let inPackage = false;
+  let currentName = "";
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "[[package]]") {
+      inPackage = true;
+      currentName = "";
+      continue;
+    }
+    if (inPackage) {
+      const nameMatch = trimmed.match(/^name\s*=\s*"([^"]+)"/);
+      if (nameMatch) {
+        currentName = nameMatch[1];
+        deps.push(currentName);
+      }
+    }
+  }
+  return [...new Set(deps)];
+}
+function parseGoMod(content) {
+  const deps = [];
+  let inRequire = false;
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed === "require (") {
+      inRequire = true;
+      continue;
+    }
+    if (trimmed === ")" && inRequire) {
+      inRequire = false;
+      continue;
+    }
+    if (inRequire) {
+      const match = trimmed.match(/^([^\s]+)\s+/);
+      if (match && !match[1].startsWith("//")) {
+        deps.push(match[1]);
+      }
+    }
+    const singleMatch = trimmed.match(/^require\s+([^\s]+)\s+/);
+    if (singleMatch) deps.push(singleMatch[1]);
+  }
+  return deps;
+}
+function parseGoSum(content) {
+  const deps = /* @__PURE__ */ new Set();
+  for (const line of content.split("\n")) {
+    const match = line.match(/^([^\s]+)\s+/);
+    if (match && match[1] && !match[1].startsWith("//")) {
+      deps.add(match[1].replace(/\/go\.mod$/, ""));
+    }
+  }
+  return [...deps];
+}
 function resolvePackages() {
   const manual = core.getInput("packages");
   const ecosystem = core.getInput("ecosystem") || "auto";
   const max = parseInt(core.getInput("max-packages") || "20", 10);
   const includeDev = core.getInput("include-dev-dependencies") === "true";
+  const packagesFile = core.getInput("packages-file");
   if (manual.trim()) {
     const names = manual.split(",").map((p) => p.trim()).filter(Boolean).slice(0, max);
     return { names, ecosystem };
   }
   const workspace = process.env.GITHUB_WORKSPACE || process.cwd();
+  if (packagesFile) {
+    const filePath = (0, import_path.join)(workspace, packagesFile);
+    if (!(0, import_fs.existsSync)(filePath)) {
+      core.warning(`packages-file '${packagesFile}' not found`);
+      return { names: [], ecosystem };
+    }
+    const content = (0, import_fs.readFileSync)(filePath, "utf8");
+    const fileName = packagesFile.split("/").pop() || "";
+    if (fileName === "package.json") {
+      const pkg = JSON.parse(content);
+      const deps = Object.keys(pkg.dependencies || {});
+      const devDeps = includeDev ? Object.keys(pkg.devDependencies || {}) : [];
+      return { names: [...deps, ...devDeps].slice(0, max), ecosystem: "npm" };
+    }
+    if (fileName === "requirements.txt") {
+      const names = content.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("-")).map((l) => l.split(/[>=<!~;\[]/)[0].trim()).filter(Boolean).slice(0, max);
+      return { names, ecosystem: "pypi" };
+    }
+    if (fileName === "Cargo.toml") {
+      return { names: parseCargoToml(content).slice(0, max), ecosystem: "cargo" };
+    }
+    if (fileName === "Cargo.lock") {
+      return { names: parseCargoLock(content).slice(0, max), ecosystem: "cargo" };
+    }
+    if (fileName === "go.mod") {
+      return { names: parseGoMod(content).slice(0, max), ecosystem: "golang" };
+    }
+    if (fileName === "go.sum") {
+      return { names: parseGoSum(content).slice(0, max), ecosystem: "golang" };
+    }
+    core.warning(`Unrecognized packages-file format: ${fileName}`);
+    return { names: [], ecosystem };
+  }
   const pkgPath = (0, import_path.join)(workspace, "package.json");
   if ((0, import_fs.existsSync)(pkgPath)) {
     const pkg = JSON.parse((0, import_fs.readFileSync)(pkgPath, "utf8"));
     const deps = Object.keys(pkg.dependencies || {});
     const devDeps = includeDev ? Object.keys(pkg.devDependencies || {}) : [];
     const names = [...deps, ...devDeps].slice(0, max);
-    core.info(`Auto-detected ${names.length} packages from package.json`);
+    core.info(`Auto-detected ${names.length} npm packages from package.json`);
     return { names, ecosystem: ecosystem === "auto" ? "npm" : ecosystem };
+  }
+  const cargoPath = (0, import_path.join)(workspace, "Cargo.toml");
+  if ((0, import_fs.existsSync)(cargoPath)) {
+    const content = (0, import_fs.readFileSync)(cargoPath, "utf8");
+    const names = parseCargoToml(content).slice(0, max);
+    core.info(`Auto-detected ${names.length} Cargo crates from Cargo.toml`);
+    return { names, ecosystem: "cargo" };
+  }
+  const goModPath = (0, import_path.join)(workspace, "go.mod");
+  if ((0, import_fs.existsSync)(goModPath)) {
+    const content = (0, import_fs.readFileSync)(goModPath, "utf8");
+    const names = parseGoMod(content).slice(0, max);
+    core.info(`Auto-detected ${names.length} Go modules from go.mod`);
+    return { names, ecosystem: "golang" };
   }
   const reqPath = (0, import_path.join)(workspace, "requirements.txt");
   if ((0, import_fs.existsSync)(reqPath)) {
     const lines = (0, import_fs.readFileSync)(reqPath, "utf8").split("\n");
     const names = lines.map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("-")).map((l) => l.split(/[>=<!~;\[]/)[0].trim()).filter(Boolean).slice(0, max);
-    core.info(`Auto-detected ${names.length} packages from requirements.txt`);
+    core.info(`Auto-detected ${names.length} PyPI packages from requirements.txt`);
     return { names, ecosystem: "pypi" };
   }
   return { names: [], ecosystem };
@@ -23931,25 +24054,44 @@ function formatDownloads(n) {
   if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
   return String(n);
 }
-function buildSummary(results) {
+function isCritical(flags) {
+  return flags.some((f) => f === "CRITICAL" || f.startsWith("CRITICAL"));
+}
+function isHigh(flags) {
+  return flags.some((f) => f === "HIGH" || f.startsWith("HIGH"));
+}
+function ecosystemLabel(ecosystem) {
+  switch (ecosystem) {
+    case "cargo":
+      return "Owners";
+    case "golang":
+      return "Contributors";
+    case "pypi":
+      return "Maintainers";
+    default:
+      return "Publishers";
+  }
+}
+function buildSummary(results, ecosystem) {
+  const maintainerLabel = ecosystemLabel(ecosystem);
   const rows = results.map((r) => {
     const flags = r.riskFlags ?? [];
-    const isCritical = flags.includes("CRITICAL");
-    const isHigh = flags.includes("HIGH");
-    const icon = r.error ? "\u26AA" : isCritical ? "\u{1F534} CRITICAL" : isHigh ? "\u{1F7E0} HIGH" : flags.length ? `\u{1F7E1} ${flags.join(", ")}` : "\u{1F7E2} OK";
+    const critical2 = isCritical(flags);
+    const high = isHigh(flags);
+    const icon = r.error ? "\u26AA" : critical2 ? "\u{1F534} CRITICAL" : high ? "\u{1F7E0} HIGH" : flags.length ? `\u{1F7E1} ${flags[0]}` : "\u{1F7E2} OK";
     const age = r.ageYears ? `${r.ageYears.toFixed(1)}y` : "\u2014";
     const score = r.score != null ? String(r.score) : "\u2014";
     const maint = r.maintainers != null ? String(r.maintainers) : "\u2014";
     return `| \`${r.name}\` | ${icon} | ${score} | ${maint} | ${formatDownloads(r.weeklyDownloads)} | ${age} |`;
   });
-  const critical = results.filter((r) => r.riskFlags?.includes("CRITICAL"));
+  const critical = results.filter((r) => isCritical(r.riskFlags ?? []));
   const hasCritical = critical.length > 0;
   const criticalPackages = critical.map((r) => r.name);
   const headline = hasCritical ? `\u{1F534} **${critical.length} CRITICAL** \u2014 sole maintainer + high download volume. Same risk profile as the axios (April 2026) supply chain attacks.
 
-Critical: ${criticalPackages.map((p) => `\`${p}\``).join(", ")}` : results.some((r) => r.riskFlags?.includes("HIGH")) ? `\u{1F7E0} **HIGH risk** packages found \u2014 monitor closely.` : "\u{1F7E2} All packages pass behavioral commitment checks.";
+Critical: ${criticalPackages.map((p) => `\`${p}\``).join(", ")}` : results.some((r) => isHigh(r.riskFlags ?? [])) ? `\u{1F7E0} **HIGH risk** packages found \u2014 monitor closely.` : "\u{1F7E2} All packages pass behavioral commitment checks.";
   const table = [
-    "| Package | Risk | Score | Maintainers | Downloads/wk | Age |",
+    `| Package | Risk | Score | ${maintainerLabel} | Downloads/wk | Age |`,
     "|---------|------|-------|-------------|--------------|-----|",
     ...rows
   ].join("\n");
@@ -23961,7 +24103,7 @@ ${table}
 ${headline}
 
 > Scored by [Commit](https://getcommit.dev) \u2014 behavioral commitment signals for supply chain risk.
-> **CRITICAL** = sole maintainer + >10M weekly downloads (historically high-value attack targets).
+> **CRITICAL** = sole maintainer + high download volume (historically exploited attack targets).
 > [Learn more](https://getcommit.dev/audit)`;
   return { markdown, hasCritical, criticalCount: critical.length, criticalPackages };
 }
@@ -23988,12 +24130,12 @@ async function run() {
   const token = core.getInput("github-token");
   const { names: packages, ecosystem } = resolvePackages();
   if (packages.length === 0) {
-    core.warning("No packages found to audit. Add a package.json or set the 'packages' input.");
+    core.warning("No packages found to audit. Supports: package.json, Cargo.toml, go.mod, requirements.txt \u2014 or set 'packages' input manually.");
     return;
   }
-  core.info(`Auditing ${packages.length} packages via ${apiUrl}...`);
+  core.info(`Auditing ${packages.length} ${ecosystem} packages via ${apiUrl}...`);
   const results = await callAuditAPI(apiUrl, packages, ecosystem);
-  const { markdown, hasCritical, criticalCount, criticalPackages } = buildSummary(results);
+  const { markdown, hasCritical, criticalCount, criticalPackages } = buildSummary(results, ecosystem);
   core.info(markdown);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const fs = await import("fs");

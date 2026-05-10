@@ -1,5 +1,5 @@
 name: 'Commit Dependency Trust'
-description: 'Scan npm/PyPI dependencies for supply chain risk — solo maintainer flags, download anomalies, attack history'
+description: 'Scan npm/PyPI/Cargo/Go dependencies for supply chain risk — sole maintainer flags, download anomalies, attack history'
 author: 'Commit (getcommit.dev)'
 
 branding:
@@ -8,11 +8,15 @@ branding:
 
 inputs:
   packages:
-    description: 'Comma-separated package names (auto-detected from package.json if omitted)'
+    description: 'Comma-separated package names (auto-detected from manifest if omitted)'
+    required: false
+    default: ''
+  packages-file:
+    description: 'Explicit path to manifest file (package.json, Cargo.toml, Cargo.lock, go.mod, go.sum, requirements.txt)'
     required: false
     default: ''
   ecosystem:
-    description: 'npm, pypi, or auto'
+    description: 'npm, pypi, cargo, golang, or auto (auto-detects from manifest)'
     required: false
     default: 'auto'
   fail-on-critical:
@@ -39,6 +43,10 @@ inputs:
     description: 'Commit API base URL'
     required: false
     default: 'https://poc-backend.amdal-dev.workers.dev'
+  api-key:
+    description: 'Commit Pro API key — enables batch requests and higher rate limits'
+    required: false
+    default: ''
 
 outputs:
   has-critical:
@@ -49,5 +57,5 @@ outputs:
     description: 'Audit results as a markdown table'
 
 runs:
-  using: 'node24'
+  using: 'node20'
   main: 'dist/index.js'
