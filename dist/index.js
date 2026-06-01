@@ -24034,11 +24034,15 @@ function resolvePackages() {
   }
   return { names: [], ecosystem };
 }
-async function callAuditAPI(apiUrl, packages, ecosystem) {
+async function callAuditAPI(apiUrl, packages, ecosystem, apiKey) {
   const body = JSON.stringify({ packages, ecosystem });
+  const headers = { "Content-Type": "application/json" };
+  if (apiKey) {
+    headers["Authorization"] = `Bearer ${apiKey}`;
+  }
   const res = await fetch(`${apiUrl}/api/audit`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body
   });
   if (!res.ok) {
@@ -24128,13 +24132,17 @@ async function run() {
   const failOnCritical = core.getInput("fail-on-critical") !== "false";
   const commentOnPR = core.getInput("comment-on-pr") !== "false";
   const token = core.getInput("github-token");
+  const apiKey = core.getInput("api-key") || "";
   const { names: packages, ecosystem } = resolvePackages();
   if (packages.length === 0) {
     core.warning("No packages found to audit. Supports: package.json, Cargo.toml, go.mod, requirements.txt \u2014 or set 'packages' input manually.");
     return;
   }
   core.info(`Auditing ${packages.length} ${ecosystem} packages via ${apiUrl}...`);
-  const results = await callAuditAPI(apiUrl, packages, ecosystem);
+  if (apiKey) {
+    core.info("Using API key for authenticated requests");
+  }
+  const results = await callAuditAPI(apiUrl, packages, ecosystem, apiKey || void 0);
   const { markdown, hasCritical, criticalCount, criticalPackages } = buildSummary(results, ecosystem);
   core.info(markdown);
   if (process.env.GITHUB_STEP_SUMMARY) {

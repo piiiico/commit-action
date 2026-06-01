@@ -199,12 +199,17 @@ function resolvePackages(): { names: string[]; ecosystem: string } {
 async function callAuditAPI(
   apiUrl: string,
   packages: string[],
-  ecosystem: string
+  ecosystem: string,
+  apiKey?: string
 ): Promise<AuditResult[]> {
   const body = JSON.stringify({ packages, ecosystem });
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey) {
+    headers["Authorization"] = `Bearer ${apiKey}`;
+  }
   const res = await fetch(`${apiUrl}/api/audit`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body,
   });
 
@@ -326,6 +331,7 @@ async function run(): Promise<void> {
   const failOnCritical = core.getInput("fail-on-critical") !== "false";
   const commentOnPR = core.getInput("comment-on-pr") !== "false";
   const token = core.getInput("github-token");
+  const apiKey = core.getInput("api-key") || "";
 
   const { names: packages, ecosystem } = resolvePackages();
 
@@ -335,8 +341,11 @@ async function run(): Promise<void> {
   }
 
   core.info(`Auditing ${packages.length} ${ecosystem} packages via ${apiUrl}...`);
+  if (apiKey) {
+    core.info("Using API key for authenticated requests");
+  }
 
-  const results = await callAuditAPI(apiUrl, packages, ecosystem);
+  const results = await callAuditAPI(apiUrl, packages, ecosystem, apiKey || undefined);
   const { markdown, hasCritical, criticalCount, criticalPackages } = buildSummary(results, ecosystem);
 
   core.info(markdown);
